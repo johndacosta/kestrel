@@ -35,6 +35,7 @@
 | **PostgreSQL** | SQL console, multi-result tabs, WHERE filter, FK navigation, ER diagrams, row counts, roles/grants DDL, tablespaces |
 | **SQL Server / MSSQL** | SQL console, Windows Auth & SQL Auth, ER diagrams, row counts, server/database principals, linked servers |
 | **MySQL / MariaDB** | SQL console, database and table browser, inline cell editing, read-only mode, query cancellation |
+| **DuckDB** | Local database files, SQL over Parquet, CSV and JSON files, schema browser, read-only mode, query cancellation |
 | **MongoDB** | Find & aggregation pipelines, table & Extended JSON views, document CRUD, Atlas SRV & replica sets |
 | **Elasticsearch** | Browse indices, aliases & data streams, Query DSL search with sort, field selection & paging (read-only), password or API key sign-in |
 | **Redis** | Key browser, scanner, inspector, command runner |
@@ -96,6 +97,7 @@ Supported views: `mongodb`, `terminal`, `logs`, `redis`, `rabbitmq`, `minio`, `j
 Requirements:
 
 - Rust stable toolchain (see `rust-toolchain.toml`).
+- A C++ compiler for the bundled DuckDB engine. The first build compiles it and takes noticeably longer; later builds reuse it.
 - Linux: `pkg-config`, `libdbus-1-dev`, `libxkbcommon-dev`, `libxkbcommon-x11-dev`, and the X11/Wayland/fontconfig development packages required by GPUI.
 
 ```sh
