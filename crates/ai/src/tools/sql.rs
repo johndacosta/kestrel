@@ -222,7 +222,7 @@ fn column_search_sql(dialect: Dialect, terms: &[String]) -> String {
         .map(|term| {
             let literal = escape_like_literal(term, dialect);
             match dialect {
-                Dialect::Postgres | Dialect::MySql => format!(
+                Dialect::Postgres | Dialect::MySql | Dialect::DuckDb => format!(
                     "(lower(table_name) LIKE '%{literal}%' ESCAPE '!' OR \
                      lower(column_name) LIKE '%{literal}%' ESCAPE '!')"
                 ),
@@ -239,6 +239,13 @@ fn column_search_sql(dialect: Dialect, terms: &[String]) -> String {
             "SELECT table_schema, table_name, column_name, data_type \
              FROM information_schema.columns \
              WHERE lower(table_schema) NOT IN ('pg_catalog', 'information_schema', 'sys') \
+             AND ({conditions}) \
+             ORDER BY table_schema, table_name, ordinal_position LIMIT 200"
+        ),
+        Dialect::DuckDb => format!(
+            "SELECT table_schema, table_name, column_name, data_type \
+             FROM information_schema.columns \
+             WHERE table_catalog = current_database() \
              AND ({conditions}) \
              ORDER BY table_schema, table_name, ordinal_position LIMIT 200"
         ),
@@ -640,6 +647,8 @@ fn safe_activity_sql(dialect: Dialect) -> &'static str {
              WHERE r.session_id <> @@SPID \
              ORDER BY r.start_time"
         }
+        // An embedded database has no other sessions to report.
+        Dialect::DuckDb => "SELECT NULL AS session_id LIMIT 0",
         Dialect::MySql => {
             "SELECT id AS session_id, command AS status, state, time AS query_age \
              FROM information_schema.processlist \
@@ -674,6 +683,8 @@ fn activity_sql(dialect: Dialect, include_query_text: bool) -> &'static str {
              WHERE r.session_id <> @@SPID \
              ORDER BY r.start_time"
         }
+        // An embedded database has no other sessions to report.
+        Dialect::DuckDb => "SELECT NULL AS session_id LIMIT 0",
         Dialect::MySql => {
             "SELECT id AS session_id, user AS login_name, db AS database_name, \
              command AS status, state, time AS query_age, LEFT(info, 300) AS query_text \

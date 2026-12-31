@@ -20,6 +20,8 @@ pub enum SqlDialect {
     TSql,
     /// MySQL and MariaDB identifiers use backticks when necessary.
     MySql,
+    /// DuckDB identifiers match in any case and use double quotes when necessary.
+    DuckDb,
 }
 
 impl SqlDialect {
@@ -107,6 +109,13 @@ pub fn quote_identifier(ident: &str, dialect: SqlDialect) -> String {
                 ident.to_string()
             } else {
                 quote_mysql_ident(ident)
+            }
+        }
+        SqlDialect::DuckDb => {
+            if is_word_identifier(ident) {
+                ident.to_string()
+            } else {
+                quote_double(ident)
             }
         }
     }
@@ -3214,6 +3223,8 @@ mod tests {
         assert_eq!(quote_identifier("we]ird", SqlDialect::TSql), "[we]]ird]");
         assert_eq!(quote_identifier("Orders", SqlDialect::MySql), "Orders");
         assert_eq!(quote_identifier("we`ird", SqlDialect::MySql), "`we``ird`");
+        assert_eq!(quote_identifier("Orders", SqlDialect::DuckDb), "Orders");
+        assert_eq!(quote_identifier("a b", SqlDialect::DuckDb), "\"a b\"");
         assert_eq!(
             quote_qualified_identifier("dbo.OBOP_ORDER", SqlDialect::TSql),
             "dbo.OBOP_ORDER"

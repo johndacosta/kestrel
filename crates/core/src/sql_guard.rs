@@ -4,7 +4,7 @@
 //! string literals, splits the input into statements, verifies that every statement starts with a
 //! read-only keyword and that no write/DDL/transaction keyword appears as a standalone token.
 //!
-//! Three dialects are supported: PostgreSQL, T-SQL and MySQL. The T-SQL path additionally splits
+//! Four dialects are supported: PostgreSQL, T-SQL, MySQL and DuckDB. The T-SQL path additionally splits
 //! scripts on `GO` batch separators and restricts `SET` to session options that cannot weaken
 //! read-only execution. The MySQL path follows the lexical rules in [`crate::mysql_lex`].
 //!
@@ -30,6 +30,9 @@ pub enum Dialect {
     /// MySQL and MariaDB.
     #[serde(rename = "mysql")]
     MySql,
+    /// DuckDB.
+    #[serde(rename = "duckdb")]
+    DuckDb,
 }
 
 /// Keywords that may start a read-only PostgreSQL statement.
@@ -77,6 +80,57 @@ const MYSQL_FORBIDDEN_KEYWORDS: &[&str] = &[
     "SETVAL",
     "GET_LOCK",
     "LOAD_FILE",
+];
+
+/// Keywords that may start a read-only DuckDB statement.
+///
+/// DuckDB accepts `FROM t` without a `SELECT`. `PRAGMA`, `CALL` and `SET` are absent because each
+/// of them can change the instance or write files. `PIVOT` is absent because DuckDB may create a
+/// type for it.
+const DUCKDB_ALLOWED_PREFIXES: &[&str] = &[
+    "SELECT",
+    "FROM",
+    "WITH",
+    "VALUES",
+    "TABLE",
+    "SHOW",
+    "DESCRIBE",
+    "DESC",
+    "SUMMARIZE",
+    "EXPLAIN",
+];
+
+/// Keywords that must never appear as standalone tokens in a read-only DuckDB statement.
+///
+/// DuckDB needs a `;` between statements, so every statement is also checked for its first
+/// keyword. The list covers writes nested in a CTE or behind `EXPLAIN`. `COPY` matters most: it
+/// writes files even when the database itself was opened read-only. `REPLACE` is absent because
+/// `SELECT * REPLACE (...)` and `replace()` are ordinary reads.
+const DUCKDB_FORBIDDEN_KEYWORDS: &[&str] = &[
+    "INSERT",
+    "UPDATE",
+    "DELETE",
+    "MERGE",
+    "DROP",
+    "ALTER",
+    "CREATE",
+    "TRUNCATE",
+    "COPY",
+    "EXPORT",
+    "IMPORT",
+    "ATTACH",
+    "DETACH",
+    "INSTALL",
+    "LOAD",
+    "CALL",
+    "PRAGMA",
+    "EXECUTE",
+    "INTO",
+    "VACUUM",
+    "CHECKPOINT",
+    "FORCE_CHECKPOINT",
+    "NEXTVAL",
+    "ENABLE_LOGGING",
 ];
 
 /// Keywords that must never appear as standalone tokens in a read-only PostgreSQL statement.
@@ -272,7 +326,7 @@ pub fn is_read_only_dialect(sql: &str, dialect: Dialect) -> bool {
 pub fn ensure_read_only_dialect(sql: &str, dialect: Dialect) -> CoreResult<()> {
     let cleaned = strip_literals_and_comments(sql, dialect, true)?;
     match dialect {
-        Dialect::Postgres | Dialect::MySql => check_script(&cleaned, dialect),
+        Dialect::Postgres | Dialect::MySql | Dialect::DuckDb => check_script(&cleaned, dialect),
         Dialect::TSql => split_batches(&cleaned)
             .into_iter()
             .try_for_each(|batch| check_script(batch, dialect)),
@@ -307,7 +361,7 @@ pub fn ensure_explainable(
     }
 
     match dialect {
-        Dialect::Postgres | Dialect::MySql => Ok(()),
+        Dialect::Postgres | Dialect::MySql | Dialect::DuckDb => Ok(()),
         Dialect::TSql => {
             if has_go_separator_line(sql) {
                 return Err(CoreError::Query(
@@ -474,6 +528,7 @@ fn check_script(cleaned: &str, dialect: Dialect) -> CoreResult<()> {
             Dialect::Postgres => POSTGRES_ALLOWED_PREFIXES,
             Dialect::TSql => TSQL_ALLOWED_PREFIXES,
             Dialect::MySql => MYSQL_ALLOWED_PREFIXES,
+            Dialect::DuckDb => DUCKDB_ALLOWED_PREFIXES,
         };
         if !allowed.contains(&first.as_str()) {
             return Err(CoreError::ReadOnlyViolation(
@@ -485,6 +540,7 @@ fn check_script(cleaned: &str, dialect: Dialect) -> CoreResult<()> {
             Dialect::Postgres => check_postgres_statement(&tokens)?,
             Dialect::TSql => check_tsql_statement(&tokens)?,
             Dialect::MySql => check_mysql_statement(&tokens)?,
+            Dialect::DuckDb => check_duckdb_statement(&tokens)?,
         }
     }
 
@@ -550,6 +606,27 @@ fn check_mysql_statement(tokens: &[String]) -> CoreResult<()> {
         || tokens
             .iter()
             .any(|token| MYSQL_FORBIDDEN_KEYWORDS.contains(&token.as_str()))
+    {
+        return Err(CoreError::ReadOnlyViolation(
+            "statement is not read-only".into(),
+        ));
+    }
+
+    Ok(())
+}
+
+/// Applies the DuckDB-specific token rules.
+fn check_duckdb_statement(tokens: &[String]) -> CoreResult<()> {
+    // `EXPLAIN ANALYZE` runs the statement.
+    let explain_analyze = tokens.first().is_some_and(|token| token == "EXPLAIN")
+        && tokens
+            .iter()
+            .any(|token| token == "ANALYZE" || token == "ANALYSE");
+
+    if explain_analyze
+        || tokens
+            .iter()
+            .any(|token| DUCKDB_FORBIDDEN_KEYWORDS.contains(&token.as_str()))
     {
         return Err(CoreError::ReadOnlyViolation(
             "statement is not read-only".into(),
@@ -804,8 +881,14 @@ fn strip_literals_and_comments(sql: &str, dialect: Dialect, strict: bool) -> Cor
                 }
                 cleaned.push_str(" __QIDENT__ ");
             }
-            '$' if dialect == Dialect::Postgres => {
-                if let Some(delimiter_len) = dollar_quote_delimiter_len(&chars[i..]) {
+            '$' if matches!(dialect, Dialect::Postgres | Dialect::DuckDb) => {
+                // `$` may continue an identifier, so `a$$` is a name in DuckDB, not a string.
+                let inside_word = dialect == Dialect::DuckDb
+                    && i > 0
+                    && (chars[i - 1].is_alphanumeric() || matches!(chars[i - 1], '_' | '$'));
+                if let Some(delimiter_len) =
+                    dollar_quote_delimiter_len(&chars[i..]).filter(|_| !inside_word)
+                {
                     let delimiter = &chars[i..i + delimiter_len];
                     i += delimiter_len;
                     let mut closed = false;
@@ -833,6 +916,9 @@ fn strip_literals_and_comments(sql: &str, dialect: Dialect, strict: bool) -> Cor
             }
             quote @ ('\'' | '"') => {
                 let single_quoted = quote == '\'';
+                // DuckDB only reads a backslash as an escape in `E'...'` strings.
+                let plain_backslash = dialect == Dialect::DuckDb
+                    && !matches!(i.checked_sub(1).map(|at| chars[at]), Some('e' | 'E'));
                 i += 1;
                 loop {
                     let Some(&current) = chars.get(i) else {
@@ -850,7 +936,7 @@ fn strip_literals_and_comments(sql: &str, dialect: Dialect, strict: bool) -> Cor
                             break;
                         }
                     } else if single_quoted && current == '\\' {
-                        if dialect == Dialect::TSql && !strict {
+                        if plain_backslash || (dialect == Dialect::TSql && !strict) {
                             // T-SQL string literals do not use backslash escapes, so paths such
                             // as 'C:\temp' are scanned as ordinary text.
                             i += 1;
@@ -1036,6 +1122,85 @@ mod tests {
             ),
             "expected `{sql}` to be rejected"
         );
+    }
+
+    #[test]
+    fn duckdb_allows_reads() {
+        for sql in [
+            "SELECT 1",
+            "FROM orders",
+            "FROM 'data/*.parquet' LIMIT 10",
+            "SELECT * FROM read_csv('C:\\data\\in.csv')",
+            "SELECT regexp_matches(name, '\\d+') FROM t",
+            "SELECT * REPLACE (upper(name) AS name) FROM t",
+            "SELECT replace(name, 'a', 'b') FROM t",
+            "SELECT 'DROP TABLE t; COPY t TO x'",
+            "SELECT $$; DROP TABLE t$$",
+            "SELECT $tag$; DROP TABLE t$tag$ -- DELETE",
+            "SELECT \"delete\" FROM t",
+            "WITH x AS (SELECT 1) FROM x",
+            "SUMMARIZE t",
+            "DESCRIBE t",
+            "SHOW TABLES",
+            "EXPLAIN SELECT 1",
+            "SELECT 1; SELECT 2;",
+            "-- only a comment",
+        ] {
+            ensure_read_only_dialect(sql, Dialect::DuckDb)
+                .unwrap_or_else(|err| panic!("expected `{sql}` to be allowed, got {err:?}"));
+        }
+    }
+
+    #[test]
+    fn duckdb_blocks_writes() {
+        for sql in [
+            "INSERT INTO t VALUES (1)",
+            "SELECT 1; DROP TABLE t",
+            "WITH x AS (INSERT INTO t VALUES (1) RETURNING i) FROM x",
+            // Writes a file even when the database is open read-only.
+            "COPY t TO 'out.csv'",
+            "COPY (SELECT 1) TO 'out.csv'",
+            "EXPORT DATABASE 'dir'",
+            "ATTACH 'other.duckdb'",
+            "INSTALL httpfs",
+            "LOAD httpfs",
+            "PRAGMA enable_profiling",
+            "CALL enable_logging()",
+            "FROM enable_logging('QueryLog', storage = 'file', storage_path = 'x')",
+            "SET threads = 1",
+            "USE other",
+            "BEGIN",
+            "SELECT nextval('seq')",
+            "EXPLAIN ANALYZE COPY t TO 'out.csv'",
+            "EXPLAIN ANALYZE SELECT 1",
+        ] {
+            assert!(
+                !is_read_only_dialect(sql, Dialect::DuckDb),
+                "expected `{sql}` to be rejected"
+            );
+        }
+    }
+
+    #[test]
+    fn duckdb_quoting_cannot_hide_a_statement() {
+        for sql in [
+            // `$` continues an identifier, so these are names rather than string openers.
+            "SELECT 1 AS a$$; DROP TABLE t; SELECT 2 AS b$$",
+            "SELECT 1 AS a$x$; DROP TABLE t; SELECT 2 AS b$x$",
+            // The backslash does not escape the quote, so the string ends before the `;`.
+            "SELECT '\\'; DROP TABLE t; --'",
+            // `E'...'` strings do use escapes. Refuse instead of tracking them.
+            "SELECT E'\\'; DROP TABLE t; --'",
+            "SELECT e'\\n'",
+            "SELECT 'open",
+            "SELECT $$open",
+            "SELECT /* open",
+        ] {
+            assert!(
+                !is_read_only_dialect(sql, Dialect::DuckDb),
+                "expected `{sql}` to be rejected"
+            );
+        }
     }
 
     #[test]

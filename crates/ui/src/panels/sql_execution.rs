@@ -295,6 +295,15 @@ fn skip_non_code(bytes: &[u8], index: usize, end: usize, dialect: SqlDialect) ->
         b'"' => Some(skip_quoted(bytes, index, end, b'"')),
         b'[' if dialect == SqlDialect::TSql => Some(skip_bracket_identifier(bytes, index, end)),
         b'$' if dialect == SqlDialect::Postgres => skip_dollar_quoted(bytes, index, end),
+        // `$` may continue an identifier, so `a$$` is a name in DuckDB, not a string.
+        b'$' if dialect == SqlDialect::DuckDb
+            && !index.checked_sub(1).is_some_and(|at| {
+                let previous = bytes[at];
+                previous.is_ascii_alphanumeric() || matches!(previous, b'_' | b'$' | 0x80..)
+            }) =>
+        {
+            skip_dollar_quoted(bytes, index, end)
+        }
         b'-' if index + 1 < end && bytes[index + 1] == b'-' => {
             Some(skip_line_comment(bytes, index, end))
         }
@@ -518,6 +527,15 @@ fn innermost_query_subquery(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn duckdb_scripts_split_outside_dollar_strings() {
+        let count = |sql: &str| split_execution_statements(sql, SqlDialect::DuckDb).len();
+        assert_eq!(count("SELECT $$a;b$$; FROM t"), 2);
+        assert_eq!(count("SELECT $x$a;b$x$"), 1);
+        assert_eq!(count("SELECT 1 AS a$$; DROP TABLE t; SELECT 2 AS b$$"), 3);
+        assert_eq!(count("SELECT 'C:\\'; SELECT 2"), 2);
+    }
 
     #[test]
     fn mysql_scripts_split_by_mysql_rules() {

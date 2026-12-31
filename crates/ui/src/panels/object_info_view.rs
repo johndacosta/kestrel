@@ -183,6 +183,7 @@ fn quoted_target(schema: &str, name: &str, dialect: Dialect) -> String {
         Dialect::Postgres => quote_ident(part),
         Dialect::TSql => quote_tsql_ident(part),
         Dialect::MySql => quote_mysql_ident(part),
+        Dialect::DuckDb => quote_ident(part),
     };
     let schema = schema.trim();
     if schema.is_empty() {

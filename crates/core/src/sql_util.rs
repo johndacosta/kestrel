@@ -57,11 +57,11 @@ pub fn select_preview(table: &TableRef, limit: usize) -> String {
 
 /// Builds the dialect-appropriate table preview statement.
 ///
-/// Postgres and MySQL use `LIMIT`, while SQL Server uses `TOP (n)`. Each dialect quotes identifiers
+/// Postgres, MySQL and DuckDB use `LIMIT`, while SQL Server uses `TOP (n)`. Each dialect quotes identifiers
 /// its own way.
 pub fn select_preview_dialect(table: &TableRef, limit: usize, dialect: Dialect) -> String {
     match dialect {
-        Dialect::Postgres => select_preview(table, limit),
+        Dialect::Postgres | Dialect::DuckDb => select_preview(table, limit),
         Dialect::TSql => match &table.schema {
             Some(schema) => format!(
                 "SELECT TOP ({limit}) * FROM {}.{}",
@@ -139,7 +139,8 @@ fn parse_identifier_part(input: &str, dialect: Dialect) -> Option<(String, &str)
             let part = &input[..end];
             let part = match dialect {
                 Dialect::Postgres => part.to_lowercase(),
-                Dialect::TSql | Dialect::MySql => part.to_string(),
+                // DuckDB matches names case-insensitively and keeps the spelling.
+                Dialect::TSql | Dialect::MySql | Dialect::DuckDb => part.to_string(),
             };
             Some((part, &input[end..]))
         }

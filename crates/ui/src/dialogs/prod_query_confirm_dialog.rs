@@ -229,8 +229,14 @@ fn tokenize_statements(sql: &str, dialect: Dialect) -> Vec<Vec<String>> {
                 }
                 current.push(' ');
             }
-            '$' if dialect == Dialect::Postgres => {
-                if let Some((delimiter, rest_start)) = dollar_quote_delimiter(&chars, i) {
+            '$' if matches!(dialect, Dialect::Postgres | Dialect::DuckDb) => {
+                // `$` may continue an identifier, so `a$$` is a name in DuckDB, not a string.
+                let inside_word = dialect == Dialect::DuckDb
+                    && i > 0
+                    && (chars[i - 1].is_alphanumeric() || matches!(chars[i - 1], '_' | '$'));
+                if let Some((delimiter, rest_start)) =
+                    dollar_quote_delimiter(&chars, i).filter(|_| !inside_word)
+                {
                     let mut cursor = rest_start;
                     let mut closed = false;
                     while cursor + delimiter.len() <= chars.len() {
@@ -762,6 +768,17 @@ mod tests {
             detect_high_risk_warning("INSERT INTO users (id) VALUES (1)", Dialect::Postgres),
             None
         );
+    }
+
+    #[test]
+    fn duckdb_warnings_see_through_dollar_signs_in_names() {
+        let warning = |sql: &str| detect_high_risk_warning(sql, Dialect::DuckDb);
+        assert_eq!(
+            warning("SELECT 1 AS a$$; DROP TABLE t; SELECT 2 AS b$$"),
+            Some(DESTRUCTIVE_SQL_WARNING)
+        );
+        assert_eq!(warning("SELECT $$DROP TABLE t$$"), None);
+        assert_eq!(warning("DELETE FROM t"), Some(MISSING_WHERE_WARNING));
     }
 
     #[test]

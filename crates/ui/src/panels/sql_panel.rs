@@ -483,6 +483,7 @@ pub(crate) fn quote_object_parts(schema: &str, name: &str, dialect: Dialect) -> 
         Dialect::Postgres => quote_ident(part),
         Dialect::TSql => quote_tsql_ident(part),
         Dialect::MySql => quote_mysql_ident(part),
+        Dialect::DuckDb => quote_ident(part),
     };
     if schema.trim().is_empty() {
         quote(name)

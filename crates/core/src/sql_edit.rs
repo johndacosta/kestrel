@@ -833,7 +833,7 @@ pub fn compose_filter(base_sql: &str, expr: &str, dialect: Dialect) -> CoreResul
                     "filter expression must not contain GO".to_string(),
                 ));
             }
-            Token::Punct('$') if dialect == Dialect::Postgres => {
+            Token::Punct('$') if matches!(dialect, Dialect::Postgres | Dialect::DuckDb) => {
                 return Err(CoreError::Query(
                     "filter expression must not contain '$'".to_string(),
                 ));
@@ -894,7 +894,7 @@ pub fn key_predicate(
         let literal = match value {
             CellValue::Int(value) => value.to_string(),
             CellValue::Bool(value) => match dialect {
-                Dialect::Postgres => {
+                Dialect::Postgres | Dialect::DuckDb => {
                     if *value {
                         "'true'".to_string()
                     } else {
@@ -922,7 +922,7 @@ pub fn key_predicate(
                     return Err("key text must not contain backslash or NUL characters".to_string());
                 }
                 match dialect {
-                    Dialect::Postgres => pg_literal(text),
+                    Dialect::Postgres | Dialect::DuckDb => pg_literal(text),
                     Dialect::TSql => {
                         let literal = tsql_literal(text);
                         if mssql_builtin_type(sql_type).is_some() {
@@ -1238,7 +1238,9 @@ pub fn build_update(target: &EditTarget, row: &RowEdit) -> CoreResult<UpdateStat
     }
 
     let table_parts = match target.dialect {
-        Dialect::Postgres => vec![target.schema.clone(), target.table.clone()],
+        Dialect::Postgres | Dialect::DuckDb => {
+            vec![target.schema.clone(), target.table.clone()]
+        }
         Dialect::TSql => match &target.database {
             Some(database) if !database.is_empty() => {
                 vec![
@@ -1273,14 +1275,14 @@ impl Renderer<'_> {
             Self::Preview => match value {
                 CellValue::Null => "NULL".to_string(),
                 CellValue::Text(text) | CellValue::Other(text) => match dialect {
-                    Dialect::Postgres => pg_literal(text),
+                    Dialect::Postgres | Dialect::DuckDb => pg_literal(text),
                     Dialect::TSql => tsql_literal(text),
                     Dialect::MySql => mysql_literal(text),
                 },
                 other => {
                     let text = other.to_string();
                     match dialect {
-                        Dialect::Postgres => pg_literal(&text),
+                        Dialect::Postgres | Dialect::DuckDb => pg_literal(&text),
                         Dialect::TSql => tsql_literal(&text),
                         Dialect::MySql => mysql_literal(&text),
                     }
@@ -1290,7 +1292,7 @@ impl Renderer<'_> {
                 let index = params.len() + 1;
                 params.push(value.clone());
                 match dialect {
-                    Dialect::Postgres => format!("${index}"),
+                    Dialect::Postgres | Dialect::DuckDb => format!("${index}"),
                     Dialect::TSql => format!("@P{index}"),
                     Dialect::MySql => "?".to_string(),
                 }
@@ -1484,7 +1486,7 @@ fn wrap_mssql_convert(
 
 fn quote_identifier(dialect: Dialect, identifier: &str) -> String {
     match dialect {
-        Dialect::Postgres => quote_ident(identifier),
+        Dialect::Postgres | Dialect::DuckDb => quote_ident(identifier),
         Dialect::TSql => quote_tsql_ident(identifier),
         Dialect::MySql => quote_mysql_ident(identifier),
     }
