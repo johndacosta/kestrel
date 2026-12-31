@@ -170,6 +170,7 @@ fn main() {
     providers.register(Arc::new(
         kestrel_provider_elasticsearch::ElasticsearchFactory,
     ));
+    providers.register(Arc::new(kestrel_provider_duckdb::DuckDbProviderFactory));
     if demo {
         // Registered last so the in-process factories replace the real ones for the demo run.
         providers.register(Arc::new(demo::DemoPostgresFactory::default()));

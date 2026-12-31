@@ -11,6 +11,7 @@ members = [
     "crates/providers/postgres",
     "crates/providers/mssql",
     "crates/providers/mysql",
+    "crates/providers/duckdb",
     "crates/providers/kubernetes",
     "crates/providers/http",
     "crates/providers/redis",
@@ -36,6 +37,7 @@ kestrel-terminal = { path = "crates/terminal" }
 kestrel-provider-postgres = { path = "crates/providers/postgres" }
 kestrel-provider-mssql = { path = "crates/providers/mssql" }
 kestrel-provider-mysql = { path = "crates/providers/mysql" }
+kestrel-provider-duckdb = { path = "crates/providers/duckdb" }
 kestrel-provider-kubernetes = { path = "crates/providers/kubernetes" }
 kestrel-provider-http = { path = "crates/providers/http" }
 kestrel-provider-redis = { path = "crates/providers/redis" }
@@ -77,6 +79,10 @@ ring = "0.17"
 
 [profile.dev.package."*"]
 opt-level = 3
+
+# DuckDB is a large C++ build. Tests do not need it fully optimized.
+[profile.dev.package.libduckdb-sys]
+opt-level = 1
 
 # Fast manual/CI test builds (~95 MB, no cross-crate LTO).
 [profile.release]

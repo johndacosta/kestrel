@@ -1,0 +1,23 @@
+[package]
+name = "kestrel-provider-duckdb"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+kestrel-core.workspace = true
+tokio = { workspace = true, features = ["rt", "time", "sync", "macros"] }
+async-trait.workspace = true
+serde_json.workspace = true
+uuid.workspace = true
+tracing.workspace = true
+
+# Compiled in, so users install nothing. The default features are off because they can download a
+# prebuilt library at build time. Never enable `httpfs` here: it links OpenSSL.
+duckdb = { version = "1.20001", default-features = false, features = ["bundled", "json", "parquet"] }
+# Same version as `duckdb` uses, only to let it format time zones by name.
+arrow = { version = "60", default-features = false, features = ["chrono-tz"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "macros", "time"] }
