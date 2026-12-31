@@ -3810,6 +3810,7 @@ impl SqlPanel {
         match self.profile.kind {
             ServiceKind::Mssql => Dialect::TSql,
             ServiceKind::MySql => Dialect::MySql,
+            ServiceKind::DuckDb => Dialect::DuckDb,
             _ => Dialect::Postgres,
         }
     }
@@ -4775,9 +4776,10 @@ impl SqlPanel {
             .gap_1p5()
             .items_center()
             .child(run_control)
-            // The MySQL provider has no execution plans yet.
+            // The MySQL and DuckDB providers have no execution plans yet.
             .children(
-                (self.dialect() != Dialect::MySql).then(|| self.render_explain_menu(can_run, cx)),
+                (!matches!(self.dialect(), Dialect::MySql | Dialect::DuckDb))
+                    .then(|| self.render_explain_menu(can_run, cx)),
             )
             .child(self.render_execution_mode_menu(cx))
             .child(toolbar_divider(theme.border))
@@ -8832,11 +8834,17 @@ mod tests {
 
     #[gpui_kit::test]
     fn toolbar_hides_explain_for_mysql(cx: &mut TestAppContext) {
-        let (_panel, vcx) = ready_panel_with_profile(
-            cx,
-            layout_profile_for(ServiceKind::MySql),
-            Arc::new(Executed::default()),
-        );
+        assert_toolbar_hides_explain(ServiceKind::MySql, cx);
+    }
+
+    #[gpui_kit::test]
+    fn toolbar_hides_explain_for_duckdb(cx: &mut TestAppContext) {
+        assert_toolbar_hides_explain(ServiceKind::DuckDb, cx);
+    }
+
+    fn assert_toolbar_hides_explain(kind: ServiceKind, cx: &mut TestAppContext) {
+        let (_panel, vcx) =
+            ready_panel_with_profile(cx, layout_profile_for(kind), Arc::new(Executed::default()));
         vcx.update(|window, cx| window.render_frame(cx));
         assert!(vcx.debug_bounds("sql-execution-mode").is_some());
         assert!(vcx.debug_bounds("sql-explain").is_none());

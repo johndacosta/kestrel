@@ -43,7 +43,10 @@ pub(crate) fn resolve_connection(
     Ok(scoped.clone())
 }
 
-/// SQL dialect for a service kind, or `None` when the kind has no SQL capability.
+/// SQL dialect for a service kind, or `None` when Copilot has no SQL tools for it.
+///
+/// DuckDB is left out on purpose: any `SELECT` in it can read local files, which the probe checks do
+/// not cover yet.
 pub(crate) fn dialect_for_kind(kind: ServiceKind) -> Option<Dialect> {
     match kind {
         ServiceKind::Postgres => Some(Dialect::Postgres),
@@ -1168,6 +1171,14 @@ mod tests {
         ServiceKind,
     };
     use uuid::Uuid;
+
+    #[test]
+    fn duckdb_connections_get_no_sql_tools() {
+        let mut scope = scope_with(Environment::Dev);
+        assert!(scope_has_sql(&scope));
+        scope.connections[0].profile.kind = ServiceKind::DuckDb;
+        assert!(!scope_has_sql(&scope));
+    }
 
     fn scope_with(environment: Environment) -> AgentScope {
         let profile = ConnectionProfile::new(

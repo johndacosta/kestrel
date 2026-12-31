@@ -79,7 +79,7 @@ pub mod brand {
     pub const LOGO_SVG: &[u8] = include_bytes!("../assets/kestrel-logo.svg");
 }
 
-/// Full-colour brand marks for the nine infrastructure services.
+/// Full-colour brand marks for the infrastructure services.
 ///
 /// Like [`brand`], these are rasterised in colour with [`img`](gpui_kit::img), never through
 /// [`svg`](gpui_kit::svg), which would tint the artwork as a monochrome mask.
@@ -104,6 +104,8 @@ pub mod services {
     pub const MONGODB_PATH: &str = "icons/services/mongodb.svg";
     /// Asset path of the Elasticsearch bars.
     pub const ELASTICSEARCH_PATH: &str = "icons/services/elasticsearch.svg";
+    /// Asset path of the DuckDB cylinder, original artwork rather than a vendor logo.
+    pub const DUCKDB_PATH: &str = "icons/services/duckdb.svg";
 
     /// Raw bytes of the PostgreSQL mark.
     pub const POSTGRES_SVG: &[u8] = include_bytes!("../assets/services/postgres.svg");
@@ -125,9 +127,11 @@ pub mod services {
     pub const MONGODB_SVG: &[u8] = include_bytes!("../assets/services/mongodb.svg");
     /// Raw bytes of the Elasticsearch mark.
     pub const ELASTICSEARCH_SVG: &[u8] = include_bytes!("../assets/services/elasticsearch.svg");
+    /// Raw bytes of the DuckDB mark.
+    pub const DUCKDB_SVG: &[u8] = include_bytes!("../assets/services/duckdb.svg");
 
     /// Every service brand asset paired with its path, in [`ServiceKind::ALL`] order.
-    pub const ALL: [(&str, &[u8]); 10] = [
+    pub const ALL: [(&str, &[u8]); 11] = [
         (POSTGRES_PATH, POSTGRES_SVG),
         (MSSQL_PATH, MSSQL_SVG),
         (MYSQL_PATH, MYSQL_SVG),
@@ -138,6 +142,7 @@ pub mod services {
         (JENKINS_PATH, JENKINS_SVG),
         (MONGODB_PATH, MONGODB_SVG),
         (ELASTICSEARCH_PATH, ELASTICSEARCH_SVG),
+        (DUCKDB_PATH, DUCKDB_SVG),
     ];
 }
 
@@ -181,9 +186,11 @@ pub use gpui_kit::assets::IconName as Lucide;
 /// Surfaces that can paint full-colour artwork should use [`service_brand_icon`] instead.
 pub fn service_icon(kind: ServiceKind) -> Lucide {
     match kind {
-        ServiceKind::Postgres | ServiceKind::Mssql | ServiceKind::MySql | ServiceKind::MongoDb => {
-            Lucide::Database
-        }
+        ServiceKind::Postgres
+        | ServiceKind::Mssql
+        | ServiceKind::MySql
+        | ServiceKind::MongoDb
+        | ServiceKind::DuckDb => Lucide::Database,
         ServiceKind::Kubernetes => Lucide::Server,
         ServiceKind::Redis => Lucide::Zap,
         ServiceKind::RabbitMq => Lucide::Network,
@@ -206,6 +213,7 @@ pub fn service_icon_path(kind: ServiceKind) -> &'static str {
         ServiceKind::Jenkins => services::JENKINS_PATH,
         ServiceKind::MongoDb => services::MONGODB_PATH,
         ServiceKind::Elasticsearch => services::ELASTICSEARCH_PATH,
+        ServiceKind::DuckDb => services::DUCKDB_PATH,
     }
 }
 

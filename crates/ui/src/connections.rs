@@ -1041,6 +1041,12 @@ impl ConnectionManager {
                     Ok(databases) => Loadable::Loaded(databases, Instant::now()),
                     Err(err) => Loadable::Failed(err.to_string()),
                 };
+                // A file holds one database, and its name is only known now. Without it, table
+                // loads would look for a second session that is never opened.
+                let profile = this.profiles.read(cx).profile(id).cloned();
+                if let Some(profile) = profile.filter(|profile| profile.kind.is_local_file()) {
+                    this.remember_primary_database(id, &profile);
+                }
                 cx.emit(ConnectionEvent::CatalogChanged(id, CatalogScope::Databases));
                 cx.notify();
             });
@@ -1595,6 +1601,7 @@ impl ConnectionManager {
         {
             Some(ServiceKind::Mssql) => Dialect::TSql,
             Some(ServiceKind::MySql) => Dialect::MySql,
+            Some(ServiceKind::DuckDb) => Dialect::DuckDb,
             _ => Dialect::Postgres,
         };
         let quoted = crate::panels::sql_panel::quote_object_parts(
@@ -2219,7 +2226,8 @@ fn implicit_default_database(kind: ServiceKind) -> Option<&'static str> {
         | ServiceKind::Minio
         | ServiceKind::Jenkins
         | ServiceKind::MongoDb
-        | ServiceKind::Elasticsearch => None,
+        | ServiceKind::Elasticsearch
+        | ServiceKind::DuckDb => None,
     }
 }
 
@@ -2397,6 +2405,24 @@ mod tests {
                 read_only: profile.read_only,
                 counters: self.counters.clone(),
             }))
+        }
+    }
+
+    /// [`MockFactory`] registered for a service whose connection is a local file.
+    struct LocalFileFactory(MockFactory);
+
+    #[async_trait]
+    impl ProviderFactory for LocalFileFactory {
+        fn kind(&self) -> ServiceKind {
+            ServiceKind::DuckDb
+        }
+
+        async fn connect(
+            &self,
+            profile: &kestrel_core::ConnectionProfile,
+            secrets: Arc<dyn SecretStore>,
+        ) -> CoreResult<Arc<dyn kestrel_core::ConnectionProvider>> {
+            self.0.connect(profile, secrets).await
         }
     }
 
@@ -3147,6 +3173,38 @@ mod tests {
             ConnectionStatus::Idle
         );
         assert!(manager.read_with(cx, |manager, _| manager.connection(id).is_none()));
+    }
+
+    #[gpui_kit::test]
+    fn the_only_database_of_a_local_file_loads_its_tables(cx: &mut TestAppContext) {
+        let counters = Arc::new(Counters::default());
+        let factory = Arc::new(LocalFileFactory(MockFactory {
+            counters: counters.clone(),
+            gate: None,
+        }));
+        let mut profile = sample_profile("file");
+        profile.kind = ServiceKind::DuckDb;
+        profile.database = None;
+        let id = profile.id;
+        let (_, manager) = build(cx, vec![profile], factory);
+
+        manager.update(cx, |manager, cx| manager.ensure_connected(id, cx));
+        settle(cx, |cx| {
+            manager.read_with(cx, |manager, _| manager.is_connected(id))
+        });
+        manager.update(cx, |manager, cx| manager.load_databases(id, cx));
+        settle(cx, |cx| loaded_databases(&manager, cx, id).is_some());
+
+        // Expanding the database node asks for both.
+        manager.update(cx, |manager, cx| {
+            manager.ensure_database_connected(id, "app".to_string(), cx);
+            manager.load_tables(id, Some("app".to_string()), None, cx);
+        });
+        settle(cx, |cx| {
+            loaded_tables(&manager, cx, id, Some("app"), None).is_some()
+        });
+        assert!(loaded_tables(&manager, cx, id, Some("app"), None).is_some());
+        assert_eq!(counters.connects(), 1, "one file needs one connection");
     }
 
     #[gpui_kit::test]

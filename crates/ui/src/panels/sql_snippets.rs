@@ -30,6 +30,7 @@ impl SqlDialect {
         match kind {
             ServiceKind::Mssql => Self::TSql,
             ServiceKind::MySql => Self::MySql,
+            ServiceKind::DuckDb => Self::DuckDb,
             _ => Self::Postgres,
         }
     }

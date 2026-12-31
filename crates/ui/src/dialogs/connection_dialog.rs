@@ -671,7 +671,12 @@ impl ConnectionFormData {
         let uses_kubeconfig = self.auth_kind == AuthKind::Kubeconfig;
         let host = self.host.trim();
         if !uses_kubeconfig && host.is_empty() {
-            errors.push(FieldError::new(FormField::Host, "Host is required."));
+            let message = if self.kind.is_local_file() {
+                "A database file is required."
+            } else {
+                "Host is required."
+            };
+            errors.push(FieldError::new(FormField::Host, message));
         }
 
         let port = if self.kind == ServiceKind::MongoDb && mongo_uri::is_mongo_uri(host) {
@@ -1048,6 +1053,8 @@ impl ConnectionInputs {
         let secret_placeholder = form.secret_placeholder();
         let host_placeholder = if form.kind == ServiceKind::MongoDb {
             "hostname or mongodb+srv://…"
+        } else if form.kind.is_local_file() {
+            "/path/to/file.duckdb or :memory:"
         } else {
             "Host or URL"
         };
@@ -1565,13 +1572,17 @@ impl ConnectionDialogView {
         cx.notify();
     }
 
-    /// Opens a file picker for the SSH private key path.
-    fn browse_ssh_key(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    /// Opens a file picker for `field`, which holds the SSH key or the database file.
+    fn browse_file(&mut self, field: FormField, window: &mut Window, cx: &mut Context<Self>) {
+        let prompt = match field {
+            FormField::Host => "Select database file",
+            _ => "Select SSH private key",
+        };
         let receiver = cx.prompt_for_paths(PathPromptOptions {
             files: true,
             directories: false,
             multiple: false,
-            prompt: Some(SharedString::from("Select SSH private key")),
+            prompt: Some(SharedString::from(prompt)),
         });
         cx.spawn_in(window, async move |this, cx| {
             let paths = match receiver.await {
@@ -1590,11 +1601,20 @@ impl ConnectionDialogView {
             };
             let path = path.to_string_lossy().to_string();
             let _ = this.update_in(cx, |this, window, cx| {
-                this.form.ssh_key_path = path.clone();
-                this.inputs.ssh_key_path.update(cx, |input, cx| {
+                let input = match field {
+                    FormField::Host => {
+                        this.form.host = path.clone();
+                        &this.inputs.host
+                    }
+                    _ => {
+                        this.form.ssh_key_path = path.clone();
+                        &this.inputs.ssh_key_path
+                    }
+                };
+                input.clone().update(cx, |input, cx| {
                     input.set_value(path.clone(), window, cx);
                 });
-                this.clear_field_error(FormField::SshKeyPath, cx);
+                this.clear_field_error(field, cx);
                 this.invalidate_test_state(cx);
                 cx.notify();
             });
@@ -1943,6 +1963,7 @@ fn service_subtitle(kind: ServiceKind) -> &'static str {
         ServiceKind::MySql => "MySQL / MariaDB · Relational Database",
         ServiceKind::MongoDb => "MongoDB · Document Store",
         ServiceKind::Elasticsearch => "Elasticsearch · Search Engine",
+        ServiceKind::DuckDb => "DuckDB · Embedded Analytics Database",
         ServiceKind::Redis => "Redis · Key-Value Store",
         ServiceKind::RabbitMq => "RabbitMQ · Message Broker",
         ServiceKind::Minio => "MinIO · Object Storage",
@@ -2192,7 +2213,7 @@ impl Render for ConnectionDialogView {
                                     .outline()
                                     .label("Browse…")
                                     .on_click(cx.listener(|this, _, window, cx| {
-                                        this.browse_ssh_key(window, cx);
+                                        this.browse_file(FormField::SshKeyPath, window, cx);
                                     })),
                             ),
                         self.error_for(FormField::SshKeyPath),
@@ -2476,6 +2497,8 @@ impl Render for ConnectionDialogView {
                 .child(div().flex_1().min_w_0().child(labeled(
                     if kind == ServiceKind::Kubernetes {
                         "API server URL"
+                    } else if kind.is_local_file() {
+                        "Database file"
                     } else {
                         "Host"
                     },
@@ -2483,22 +2506,37 @@ impl Render for ConnectionDialogView {
                     self.error_for(FormField::Host),
                     cx,
                 )))
-                .when(kind != ServiceKind::Kubernetes, |this| {
-                    this.child(
-                        div()
-                            .w(px(120.))
-                            .flex_shrink_0()
-                            .when(mongo_uri_mode, |this| this.opacity(0.55))
-                            .child(labeled(
-                                "Port",
-                                Input::new(&self.inputs.port)
-                                    .w_full()
-                                    .disabled(mongo_uri_mode),
-                                self.error_for(FormField::Port),
-                                cx,
-                            )),
+                .when(kind.is_local_file(), |this| {
+                    // Lines the button up with the input below its label.
+                    this.items_end().child(
+                        Button::new("database-file-browse")
+                            .debug_selector(|| "database-file-browse".to_string())
+                            .outline()
+                            .label("Browse…")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.browse_file(FormField::Host, window, cx);
+                            })),
                     )
                 })
+                .when(
+                    kind != ServiceKind::Kubernetes && !kind.is_local_file(),
+                    |this| {
+                        this.child(
+                            div()
+                                .w(px(120.))
+                                .flex_shrink_0()
+                                .when(mongo_uri_mode, |this| this.opacity(0.55))
+                                .child(labeled(
+                                    "Port",
+                                    Input::new(&self.inputs.port)
+                                        .w_full()
+                                        .disabled(mongo_uri_mode),
+                                    self.error_for(FormField::Port),
+                                    cx,
+                                )),
+                        )
+                    },
+                )
                 .into_any_element(),
         ];
 
@@ -2577,6 +2615,16 @@ impl Render for ConnectionDialogView {
                         .into_any_element(),
                 );
             }
+            ServiceKind::DuckDb => server_children.push(
+                div()
+                    .text_xs()
+                    .text_color(theme.muted_foreground)
+                    .child(
+                        "Use :memory: to query Parquet, CSV and JSON files without a database. \
+                         Other programs cannot write to the file while it is connected.",
+                    )
+                    .into_any_element(),
+            ),
             _ => {}
         }
 
@@ -2613,7 +2661,12 @@ impl Render for ConnectionDialogView {
                     .into_any_element(),
             );
         }
-        let server_card = section_card("SERVER & SECURITY", server_children, cx);
+        let server_title = if kind.is_local_file() {
+            "DATABASE"
+        } else {
+            "SERVER & SECURITY"
+        };
+        let server_card = section_card(server_title, server_children, cx);
 
         let safety_row = v_flex()
             .w_full()
@@ -2663,7 +2716,7 @@ impl Render for ConnectionDialogView {
             )
             .into_any_element();
 
-        let mut auth_children = vec![
+        let login = (!kind.is_local_file()).then(|| {
             v_flex()
                 .gap_2()
                 .w_full()
@@ -2685,9 +2738,9 @@ impl Render for ConnectionDialogView {
                             .child(hint),
                     )
                 })
-                .into_any_element(),
-            safety_row,
-        ];
+                .into_any_element()
+        });
+        let mut auth_children: Vec<AnyElement> = login.into_iter().chain([safety_row]).collect();
         if needs_confirmation {
             auth_children.push(
                 v_flex()
@@ -2723,7 +2776,12 @@ impl Render for ConnectionDialogView {
                     .into_any_element(),
             );
         }
-        let auth_card = section_card("AUTHENTICATION & SAFETY", auth_children, cx);
+        let auth_title = if kind.is_local_file() {
+            "SAFETY"
+        } else {
+            "AUTHENTICATION & SAFETY"
+        };
+        let auth_card = section_card(auth_title, auth_children, cx);
 
         v_flex()
             .id("connection-dialog")
@@ -3131,7 +3189,8 @@ mod tests {
                 | ServiceKind::RabbitMq
                 | ServiceKind::Minio
                 | ServiceKind::MongoDb
-                | ServiceKind::Elasticsearch => AuthKind::Credentials,
+                | ServiceKind::Elasticsearch
+                | ServiceKind::DuckDb => AuthKind::Credentials,
                 ServiceKind::Kubernetes => AuthKind::Kubeconfig,
                 ServiceKind::Jenkins => AuthKind::ApiToken,
             };
@@ -3156,6 +3215,21 @@ mod tests {
         assert!(!profile.read_only);
         assert_eq!(secret.as_deref(), Some("hunter2"));
         assert_eq!(profile.auth.kind(), AuthKind::Credentials);
+    }
+
+    #[test]
+    fn duckdb_needs_only_a_name_and_a_file() {
+        let mut form = ConnectionFormData::for_kind(ServiceKind::DuckDb);
+        form.name = "local".to_string();
+        let errors = form.to_profile().unwrap_err();
+        assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].field, FormField::Host);
+        assert_eq!(errors[0].message, "A database file is required.");
+
+        form.host = "/data/shop.duckdb".to_string();
+        let (profile, secret) = form.to_profile().expect("valid form");
+        assert_eq!(profile.host, "/data/shop.duckdb");
+        assert_eq!((profile.port, profile.database, secret), (None, None, None));
     }
 
     #[test]
@@ -4536,6 +4610,23 @@ mod tests {
             });
         });
         vcx.run_until_parked();
+    }
+
+    #[gpui_kit::test]
+    fn duckdb_form_offers_a_file_picker(cx: &mut TestAppContext) {
+        let profile = ConnectionProfile::new(
+            "local",
+            ServiceKind::DuckDb,
+            Environment::Dev,
+            ":memory:",
+            AuthMethod::Credentials {
+                username: String::new(),
+                secret_key: SecretKey::for_profile(Uuid::new_v4()),
+            },
+        );
+        let (_view, vcx) = build_dialog_window(cx, profile, None);
+        render_dialog(vcx);
+        assert!(vcx.debug_bounds("database-file-browse").is_some());
     }
 
     fn set_host_key_prompt(

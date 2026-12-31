@@ -108,11 +108,13 @@ pub enum ServiceKind {
     MongoDb,
     /// Elasticsearch search engine.
     Elasticsearch,
+    /// DuckDB database file, opened inside the Kestrel process.
+    DuckDb,
 }
 
 impl ServiceKind {
     /// Every supported service kind.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Postgres,
         Self::Mssql,
         Self::MySql,
@@ -123,6 +125,7 @@ impl ServiceKind {
         Self::Jenkins,
         Self::MongoDb,
         Self::Elasticsearch,
+        Self::DuckDb,
     ];
 
     /// Human readable label used by the UI.
@@ -138,6 +141,7 @@ impl ServiceKind {
             Self::Jenkins => "Jenkins",
             Self::MongoDb => "MongoDB",
             Self::Elasticsearch => "Elasticsearch",
+            Self::DuckDb => "DuckDB",
         }
     }
 
@@ -154,7 +158,15 @@ impl ServiceKind {
             Self::Jenkins => Some(8080),
             Self::MongoDb => Some(27017),
             Self::Elasticsearch => Some(9200),
+            Self::DuckDb => None,
         }
+    }
+
+    /// Whether the profile's host field holds a local path instead of a network address.
+    ///
+    /// Such services have no port and no login, so the UI hides those fields.
+    pub fn is_local_file(self) -> bool {
+        matches!(self, Self::DuckDb)
     }
 
     /// Whether profiles of this kind honor [`TlsMode`].
@@ -190,18 +202,18 @@ impl ServiceKind {
     ///
     /// Redis ACL users may be password-only, MongoDB supports unauthenticated connections and
     /// mechanisms where the username is optional, and Elasticsearch may run with security disabled,
-    /// so all of them accept an empty username.
+    /// so all of them accept an empty username. Local files have no login at all.
     pub fn allows_empty_username(self) -> bool {
-        matches!(self, Self::Redis | Self::MongoDb | Self::Elasticsearch)
+        matches!(self, Self::Redis | Self::MongoDb | Self::Elasticsearch) || self.is_local_file()
     }
 
     /// Whether a credentials profile may omit the password.
     ///
     /// Redis servers may run without `requirepass`, and MongoDB and Elasticsearch support
     /// unauthenticated connections when no username is supplied, so all of them allow an empty
-    /// password.
+    /// password. Local files have no login at all.
     pub fn allows_empty_password(self) -> bool {
-        matches!(self, Self::Redis | Self::MongoDb | Self::Elasticsearch)
+        matches!(self, Self::Redis | Self::MongoDb | Self::Elasticsearch) || self.is_local_file()
     }
 
     /// Authentication methods this service kind accepts.
@@ -217,6 +229,8 @@ impl ServiceKind {
             Self::Jenkins => &[AuthKind::ApiToken],
             Self::MongoDb => &[AuthKind::Credentials],
             Self::Elasticsearch => &[AuthKind::Credentials, AuthKind::ApiToken],
+            // Left empty: a local file has no login.
+            Self::DuckDb => &[AuthKind::Credentials],
         }
     }
 }
@@ -909,7 +923,8 @@ mod tests {
 
     #[test]
     fn service_kinds_expose_ports_and_auth() {
-        assert_eq!(ServiceKind::ALL.len(), 10);
+        assert_eq!(ServiceKind::ALL.len(), 11);
+        assert_eq!(ServiceKind::DuckDb.default_port(), None);
         assert_eq!(ServiceKind::Postgres.default_port(), Some(5432));
         assert_eq!(ServiceKind::Mssql.default_port(), Some(1433));
         assert_eq!(ServiceKind::MySql.default_port(), Some(3306));
@@ -1288,7 +1303,10 @@ mod tests {
                 kind.allows_empty_username(),
                 matches!(
                     kind,
-                    ServiceKind::Redis | ServiceKind::MongoDb | ServiceKind::Elasticsearch
+                    ServiceKind::Redis
+                        | ServiceKind::MongoDb
+                        | ServiceKind::Elasticsearch
+                        | ServiceKind::DuckDb
                 ),
                 "{kind:?}"
             );
@@ -1302,7 +1320,10 @@ mod tests {
                 kind.allows_empty_password(),
                 matches!(
                     kind,
-                    ServiceKind::Redis | ServiceKind::MongoDb | ServiceKind::Elasticsearch
+                    ServiceKind::Redis
+                        | ServiceKind::MongoDb
+                        | ServiceKind::Elasticsearch
+                        | ServiceKind::DuckDb
                 ),
                 "{kind:?}"
             );
